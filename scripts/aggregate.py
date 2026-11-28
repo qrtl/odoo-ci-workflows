@@ -23,24 +23,28 @@ def rm_tree(p: Path):
 PR_LINE = re.compile(r"^(\s*)(-\s*([\w-]+)\s+refs/pull/(\d+)/head\b)", re.M)
 
 
-def pr_merged(remote_url, number, base, token):
-    """True when PR `number` is merged into `base`, the branch the section aggregates."""
+def pr_closed(remote_url, number, base, token):
+    """True when PR `number` is closed: merged into `base`, the branch the section aggregates, or
+    closed without merging (the work was dropped). A PR merged into another branch is kept."""
     m = re.search(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", remote_url)
     if not m:
         return None
     env = dict(os.environ, GH_TOKEN=token)
     try:
-        out = subprocess.check_output(["gh", "api", f"repos/{m[1]}/{m[2]}/pulls/{number}", "--jq", ".merged, .base.ref"],
+        out = subprocess.check_output(["gh", "api", f"repos/{m[1]}/{m[2]}/pulls/{number}",
+                                       "--jq", ".state, .merged, .base.ref"],
                                       env=env, text=True, stderr=subprocess.STDOUT)
     except subprocess.CalledProcessError as e:
         print(f"WARNING cannot read {m[1]}/{m[2]} PR {number}, line kept: {e.output.strip()}")
         return None
-    return out.split() == ["true", base]
+    state, merged, pr_base = out.split()
+    return state == "closed" and (merged == "false" or pr_base == base)
 
 
-def drop_merged_pr_lines(cfg_text, token):
-    """Comment out the `- <remote> refs/pull/N/head` lines whose PR is merged: the base
-    branch already carries them, and the production promotion refuses them."""
+def drop_closed_pr_lines(cfg_text, token):
+    """Delete the `- <remote> refs/pull/N/head` lines whose PR is closed: a merged one is in the
+    base branch already (and the production promotion refuses its line), a dropped one should not
+    stay on staging. Git history keeps the line."""
     remotes, bases, out, dropped = {}, {}, [], []
     for line in cfg_text.splitlines(keepends=True):
         if re.match(r"^\S", line):
@@ -52,10 +56,9 @@ def drop_merged_pr_lines(cfg_text, token):
         if m and not m[2].startswith("refs/pull/"):
             bases[m[1]] = m[2]
         m = PR_LINE.match(line)
-        if m and m[3] in remotes and m[3] in bases and pr_merged(remotes[m[3]], m[4], bases[m[3]], token):
-            body = line[len(m[1]):].rstrip()
-            line = f"{m[1]}#{body}{'' if ' #' in body else '  #'} (MERGED)\n"
+        if m and m[3] in remotes and m[3] in bases and pr_closed(remotes[m[3]], m[4], bases[m[3]], token):
             dropped.append(m[4])
+            continue
         out.append(line)
     return "".join(out), dropped
 
@@ -132,11 +135,11 @@ def main():
         for remote, url in ((section or {}).get("remotes") or {}).items():
             if re.match(r"https?://[^/\s]+@", str(url)):
                 raise SystemExit(f"repos.yml: {name} remote {remote} embeds a credential; name it by its plain URL")
-    cfg_text, dropped = drop_merged_pr_lines(cfg_text, read_token)
+    cfg_text, dropped = drop_closed_pr_lines(cfg_text, read_token)
     if dropped:
         cfg_path.write_text(cfg_text, encoding="utf-8")
         run("git", "add", str(cfg_path))
-        run("git", "commit", "-m", "repos.yml: drop merged PR lines " + " ".join("#" + n for n in dropped) + " [skip ci]")
+        run("git", "commit", "-m", "repos.yml: drop closed PR lines " + " ".join("#" + n for n in dropped) + " [skip ci]")
         # A developer's push in the same minute wins; the next run drops the lines again.
         if subprocess.call(["git", "push", "origin", f"HEAD:refs/heads/{config_branch}"]) != 0:
             print("WARNING could not push the cleaned repos.yml; aggregating from it anyway")
