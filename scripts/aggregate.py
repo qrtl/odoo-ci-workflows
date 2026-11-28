@@ -24,8 +24,9 @@ PR_LINE = re.compile(r"^(\s*)(-\s*([\w-]+)\s+refs/pull/(\d+)/head\b)", re.M)
 
 
 def pr_closed(remote_url, number, base, token):
-    """True when PR `number` is closed: merged into `base`, the branch the section aggregates, or
-    closed without merging (the work was dropped). A PR merged into another branch is kept."""
+    """True when PR `number` is closed: merged into `base`, the branch the section aggregates, or,
+    in a qrtl repo, closed without merging (the work was dropped). A PR merged into another branch,
+    or another organization's PR closed unmerged (a stale bot may have closed it), is kept."""
     m = re.search(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", remote_url)
     if not m:
         return None
@@ -37,8 +38,12 @@ def pr_closed(remote_url, number, base, token):
     except subprocess.CalledProcessError as e:
         print(f"WARNING cannot read {m[1]}/{m[2]} PR {number}, line kept: {e.output.strip()}")
         return None
-    state, merged, pr_base = out.split()
-    return state == "closed" and (merged == "false" or pr_base == base)
+    parts = out.split()
+    if len(parts) != 3:
+        print(f"WARNING unexpected answer for {m[1]}/{m[2]} PR {number}, line kept: {out.strip()}")
+        return None
+    state, merged, pr_base = parts
+    return state == "closed" and (pr_base == base if merged == "true" else m[1] == "qrtl")
 
 
 def drop_closed_pr_lines(cfg_text, token):
