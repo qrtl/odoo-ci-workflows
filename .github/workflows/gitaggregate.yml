@@ -8,7 +8,7 @@ on:
         type: string
         default: repos.yml
       config_branch:
-        description: Branch holding repos.yml; checked out whatever triggered the run, and merged PR lines are dropped from it.
+        description: Branch holding repos.yml; checked out whatever triggered the run, and closed PRs' lines are deleted from it.
         type: string
         default: aggregate-config
       target_branch:

@@ -11,10 +11,12 @@ using [git-aggregator](https://github.com/acsone/git-aggregator). All addon
 repos (oca, custom, private) are merged into a single branch with embedded
 `.git` directories removed.
 
-Before aggregating, every uncommented `refs/pull/N/head` line whose PR is merged
-is commented out (`(MERGED)`) and the cleaned `repos.yml` is pushed back to the
-config branch with `[skip ci]`: the base branch already carries the change, and
-the production gate refuses a snapshot built with such lines.
+Before aggregating, every uncommented `refs/pull/N/head` line whose PR is closed
+is deleted, and the cleaned `repos.yml` is pushed back to the config branch with
+`[skip ci]`: a PR merged into the section's branch is in that branch already (and
+the production gate refuses a snapshot built with such lines), and a PR closed
+without merging was dropped (in a qrtl repo; another organization's PR may have been
+closed by a stale bot, so it keeps its line). A PR merged into another branch keeps its line.
 
 `repos.yml` names every repo by its plain URL
 (`https://github.com/qrtl/<project>-private.git`); a URL that embeds a credential
