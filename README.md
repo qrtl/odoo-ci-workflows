@@ -38,9 +38,10 @@ A merge reaches staging when
 `/deploy-prod`. The job reports `changed`, and the template deploys only on a new
 snapshot or a manual run.
 
-Every run also pushes `_git_aggregated_release`, the recipe with its
-`refs/pull/N/head` lines commented out: what production promotes while staging
-tests PRs. With no PR lines the two branches share one commit.
+Every run also pushes `_git_aggregated_release`, the recipe with every merge
+that is not a series branch (`origin 16.0`) left out: what production promotes
+while staging tests PRs and work branches. With no such lines the two branches share
+one commit.
 
 ### deploy-staging.yml
 
@@ -90,8 +91,8 @@ dispatch is the approval. Dispatch from the `promotion` ref (`--ref promotion`,
 or "Use workflow from" in the Actions UI); both default to the default branch,
 whose copy of the caller only exists to list the workflow and is refused the
 environment. With no inputs it promotes the release snapshot, to the databases the last
-deploy upgraded. A **gate** job refuses a candidate whose own `repos.yml` has an
-uncommented `refs/pull/N/head` line, and a rollback to the last deploy's commit
+deploy upgraded. A **gate** job refuses a candidate whose own `repos.yml` merges
+anything but series branches, and a rollback to the last deploy's commit
 that names other databases. The **deploy** job then, on the host: takes
 the shared lock, fetches the commit, refuses a change that carries `migrations/` or `upgrades/` scripts (those go
 by hand, in a window), prints the preview (`dry_run` stops here;

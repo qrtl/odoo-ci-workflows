@@ -2,8 +2,8 @@ name: Promote to production
 
 # Deploys one aggregated commit, by default the release snapshot, behind the
 # caller's `production` environment, whose caller limits who may dispatch. The
-# gate job resolves the request and refuses a candidate built with PRs under
-# test; the deploy job previews, resets the checkout to the exact commit,
+# gate job resolves the request and refuses a candidate built with PRs or work
+# branches; the deploy job previews, resets the checkout to the exact commit,
 # upgrades every database in a one-off container while Odoo keeps serving,
 # restarts Odoo and records the deploy as a `prod/<host>/<time>` tag. Rehearse
 # first (rehearse-staging.yml) and read its summary: this workflow does not.
@@ -30,7 +30,7 @@ on:
         type: string
         default: ""
       release_branch:
-        description: The branch the aggregate pushes the release snapshot (no refs/pull lines) to.
+        description: The branch the aggregate pushes the release snapshot (series branches only) to.
         type: string
         default: _git_aggregated_release
       upgrade_databases:
@@ -141,7 +141,7 @@ jobs:
         run: |
           status=$(gh api "repos/${{ github.repository }}/compare/${{ inputs.release_branch }}...$SHA" --jq .status 2>/dev/null || echo unknown)
           case "$status" in identical|behind) ;; *) echo "$SHA is not on ${{ inputs.release_branch }} ($status): promote a release snapshot" >&2; exit 1;; esac
-      - name: Refuse a candidate built with PRs under test
+      - name: Refuse a candidate built with unreleased work
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.req.outputs.sha }}
@@ -150,11 +150,14 @@ jobs:
             || { echo "commit $SHA carries no repos.yml: aggregate again so the snapshot records its recipe" >&2; exit 1; }
           python3 -c 'import yaml' 2>/dev/null || pip install -q pyyaml
           python3 - <<'PY'
-          import sys, yaml
+          import re, sys, yaml
           # The parsed values, not the text: a YAML escape could spell refs/pull past a grep.
           for name, r in (yaml.safe_load(open("recipe.yml")) or {}).items():
-              for v in [r.get("target"), *(r.get("merges") or [])]:
-                  if "refs/pull/" in str(v): sys.exit(f"the candidate was built with a refs/pull merge ({name}: {v}): merge or drop it and aggregate again")
+              if "refs/pull/" in str(r.get("target")): sys.exit(f"the candidate targets a pull request ({name}: {r['target']})")
+              for v in r.get("merges") or []:
+                  # scripts/aggregate.py's is_series_merge repeats this test: change both.
+                  merge = str(v).strip() if not isinstance(v, dict) else f"{v['remote']} {v['ref']}" if set(v) == {"remote", "ref"} else ""
+                  if not re.fullmatch(r"\S+ +\d+\.\d+", merge): sys.exit(f"the candidate was built with a merge that is not a series branch like 16.0 ({name}: {v}): merge or drop it and aggregate again")
           PY
   deploy:
     needs: gate

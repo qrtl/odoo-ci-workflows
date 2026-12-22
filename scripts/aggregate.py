@@ -68,6 +68,27 @@ def drop_closed_pr_lines(cfg_text, token):
     return "".join(out), dropped
 
 
+# deploy-production.yml's gate repeats this test: change both.
+def is_series_merge(merge):
+    if isinstance(merge, dict):
+        merge = f"{merge['remote']} {merge['ref']}" if set(merge) == {"remote", "ref"} else ""
+    return bool(re.fullmatch(r"\S+ +\d+\.\d+", str(merge).strip()))
+
+
+def release_recipe(cfg_text):
+    """The recipe with only its series-branch (16.0) merges; `cfg_text` itself when it has no others."""
+    data = yaml.safe_load(cfg_text)
+    dropped = False
+    for name, section in data.items():
+        merges = (section or {}).get("merges") or []
+        if merges and not is_series_merge(merges[0]):
+            raise SystemExit(f"repos.yml: the first merge of {name} must be its series branch, like origin 16.0")
+        kept = [m for m in merges if is_series_merge(m)]
+        if kept != merges:
+            section["merges"], dropped = kept, True
+    return yaml.safe_dump(data, sort_keys=False) if dropped else cfg_text
+
+
 def snapshot(repo, branch, dirs, cfg_text, message):
     """Aggregate `cfg_text` in the clone at `repo` and push the tree as `branch`.
     Returns the branch's commit and whether it is new."""
@@ -90,7 +111,7 @@ def snapshot(repo, branch, dirs, cfg_text, message):
     run("git", "rm", "-rf", "--cached", "--ignore-unmatch", ".", cwd=repo)
 
     # The recipe stays in the snapshot so the commit says what went into it: the
-    # production promotion refuses a candidate built with refs/pull lines.
+    # production promotion refuses a candidate built with unreleased work.
     (repo / "repos.yml").write_text(cfg_text, encoding="utf-8")
     run("gitaggregate", "-c", "repos.yml", cwd=repo)
 
@@ -175,11 +196,11 @@ def main():
     org = os.environ["GITHUB_REPOSITORY"].split("/")[0]
     run("git", "config", "--global", f"url.https://x-access-token:{read_token}@github.com/{org}/.insteadOf", f"https://github.com/{org}/")
 
-    # The release snapshot (the recipe without its refs/pull lines) is what
+    # The release snapshot (the recipe's series branches alone) is what
     # production promotes; the staging snapshot is the full recipe, or the same
     # commit when they match.
     dirs = [k.replace("./", "") for k in data]
-    release_cfg = PR_LINE.sub(r"\1#\2", cfg_text)
+    release_cfg = release_recipe(cfg_text)
     release, _ = snapshot(repo, f"{target_branch}_release", dirs, release_cfg, commit_message)
     if release_cfg == cfg_text:
         changed = sh("git", "ls-remote", "origin", f"refs/heads/{target_branch}", cwd=repo).split("\t")[0] != release
